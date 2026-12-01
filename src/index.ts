@@ -1,81 +1,145 @@
-/**
- * LLM Chat Application Template
- *
- * A simple chat application using Cloudflare Workers AI.
- * This template demonstrates how to implement an LLM-powered chat interface with
- * streaming responses using Server-Sent Events (SSE).
- *
- * @license MIT
- */
-import { Env, ChatMessage } from "./types";
 
-// Model ID for Workers AI model
-// https://developers.cloudflare.com/workers-ai/models/
+/**
+ * LLM Chat Application
+ * Cloudflare Workers AI
+ *
+ * Supports streaming chat responses using Server-Sent Events (SSE).
+ */
+
+import { Env } from "./types";
+
+// Workers AI Model
 const MODEL_ID = "@cf/meta/llama-3.1-8b-instruct-fp8";
 
 // Default system prompt
 const SYSTEM_PROMPT =
-	"You are a helpful, friendly assistant. Provide concise and accurate responses.";
+  "You are a helpful, friendly assistant. Provide concise and accurate responses.";
+
+interface Message {
+  role: "user" | "assistant";
+  content: string;
+}
+
+interface ChatRequest {
+  messages: Message[];
+}
 
 export default {
-	/**
-	 * Main request handler for the Worker
-	 */
-	async fetch(
-		request: Request,
-		env: Env,
-		ctx: ExecutionContext,
-	): Promise<Response> {
-		const url = new URL(request.url);
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<Response> {
+    const url = new URL(request.url);
 
-		// Handle static assets (frontend)
-		if (url.pathname === "/" || !url.pathname.startsWith("/api/")) {
-			return env.ASSETS.fetch(request);
-		}
+    // Frontend assets
+    if (url.pathname === "/" || !url.pathname.startsWith("/api/")) {
+      return env.ASSETS.fetch(request);
+    }
 
-		// API Routes
-		if (url.pathname === "/api/chat") {
-			// Handle POST requests for chat
-			if (request.method === "POST") {
-				return handleChatRequest(request, env);
-			}
+    // Chat API
+    if (url.pathname === "/api/chat") {
+      if (request.method !== "POST") {
+        return new Response("Method not allowed", {
+          status: 405,
+          headers: { Allow: "POST" },
+        });
+      }
 
-			// Method not allowed for other request types
-			return new Response("Method not allowed", { status: 405 });
-		}
+      return handleChatRequest(request, env);
+    }
 
-		// Handle 404 for unmatched routes
-		return new Response("Not found", { status: 404 });
-	},
+    return new Response("Not found", { status: 404 });
+  },
 } satisfies ExportedHandler<Env>;
 
+
 /**
- * Handles chat API requests
+ * Handle chat requests
  */
 async function handleChatRequest(
-	request: Request,
-	env: Env,
+  request: Request,
+  env: Env,
 ): Promise<Response> {
-	try {
-  const response = await env.AI.run(
-    model,
-    {
-      messages: messages
+  try {
+    // Parse request body
+    const body = (await request.json()) as ChatRequest;
+
+    // Validate messages
+    if (!Array.isArray(body.messages) || body.messages.length === 0) {
+      return Response.json(
+        { error: "Messages are required." },
+        { status: 400 },
+      );
     }
-  );
 
-  return Response.json(response);
+    // Validate and sanitize messages
+    const messages: Message[] = body.messages
+      .filter(
+        (message) =>
+          message &&
+          (message.role === "user" || message.role === "assistant") &&
+          typeof message.content === "string" &&
+          message.content.trim().length > 0,
+      )
+      .slice(-50)
+      .map((message) => ({
+        role: message.role,
+        content: message.content.trim(),
+      }));
 
-} catch (error) {
-  console.error("AI Error:", error);
+    if (messages.length === 0) {
+      return Response.json(
+        { error: "No valid messages found." },
+        { status: 400 },
+      );
+    }
 
-  return Response.json(
-    {
-      error: "Error processing chat request",
-      details: error instanceof Error
-        ? error.message
-        : String(error)
-    },
-    { status: 500 }
-  );
+    // Add system prompt
+    const conversation = [
+      {
+        role: "system" as const,
+        content: SYSTEM_PROMPT,
+      },
+      ...messages,
+    ];
+
+    // Run Workers AI with streaming enabled
+    const stream = await env.AI.run(
+      MODEL_ID,
+      {
+        messages: conversation,
+        stream: true,
+      },
+    );
+
+    // Return streaming response
+    return new Response(stream as ReadableStream, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        "Connection": "keep-alive",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+
+  } catch (error) {
+    // Log detailed error for Cloudflare Observability
+    console.error("Workers AI Error Details:", {
+      name: error instanceof Error ? error.name : "UnknownError",
+      message: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
+    });
+
+    return Response.json(
+      {
+        error: "Error processing chat request",
+        details:
+          error instanceof Error
+            ? error.message
+            : String(error),
+      },
+      { status: 500 },
+    );
+  }
 }
