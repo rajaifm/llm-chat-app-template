@@ -1,17 +1,15 @@
 
 /**
- * LLM Chat Application
+ * LLM Chat Application Template
  * Cloudflare Workers AI
- *
- * Supports streaming chat responses using Server-Sent Events (SSE).
  */
 
 import { Env } from "./types";
 
 // Workers AI Model
-const MODEL_ID = "@cf/meta/llama-3.1-8b-instruct-fp8";
+const MODEL_ID = "@cf/meta/llama-3.1-8b-instruct";
 
-// Default system prompt
+// System Prompt
 const SYSTEM_PROMPT =
   "You are a helpful, friendly assistant. Provide concise and accurate responses.";
 
@@ -37,52 +35,59 @@ export default {
       return env.ASSETS.fetch(request);
     }
 
-    // Chat API
+    // Chat endpoint
     if (url.pathname === "/api/chat") {
       if (request.method !== "POST") {
         return new Response("Method not allowed", {
           status: 405,
-          headers: { Allow: "POST" },
+          headers: {
+            Allow: "POST",
+          },
         });
       }
 
       return handleChatRequest(request, env);
     }
 
-    return new Response("Not found", { status: 404 });
+    return new Response("Not found", {
+      status: 404,
+    });
   },
 } satisfies ExportedHandler<Env>;
 
 
 /**
- * Handle chat requests
+ * Handle chat request
  */
 async function handleChatRequest(
   request: Request,
   env: Env,
 ): Promise<Response> {
   try {
-    // Parse request body
+    // Parse JSON request
     const body = (await request.json()) as ChatRequest;
 
     // Validate messages
     if (!Array.isArray(body.messages) || body.messages.length === 0) {
       return Response.json(
-        { error: "Messages are required." },
+        {
+          error: "Messages are required.",
+        },
         { status: 400 },
       );
     }
 
-    // Validate and sanitize messages
+    // Clean messages
     const messages: Message[] = body.messages
       .filter(
         (message) =>
           message &&
-          (message.role === "user" || message.role === "assistant") &&
+          (message.role === "user" ||
+            message.role === "assistant") &&
           typeof message.content === "string" &&
           message.content.trim().length > 0,
       )
-      .slice(-50)
+      .slice(-30)
       .map((message) => ({
         role: message.role,
         content: message.content.trim(),
@@ -90,7 +95,9 @@ async function handleChatRequest(
 
     if (messages.length === 0) {
       return Response.json(
-        { error: "No valid messages found." },
+        {
+          error: "No valid messages found.",
+        },
         { status: 400 },
       );
     }
@@ -104,31 +111,43 @@ async function handleChatRequest(
       ...messages,
     ];
 
-    // Run Workers AI with streaming enabled
-    const stream = await env.AI.run(
+    // Run Workers AI
+    const result = await env.AI.run(
       MODEL_ID,
       {
         messages: conversation,
         stream: true,
+        max_tokens: 1024,
       },
     );
 
-    // Return streaming response
-    return new Response(stream as ReadableStream, {
+    // Return SSE stream
+    return new Response(result as ReadableStream, {
+      status: 200,
       headers: {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache, no-transform",
         "Connection": "keep-alive",
-        "X-Content-Type-Options": "nosniff",
       },
     });
 
   } catch (error) {
-    // Log detailed error for Cloudflare Observability
+    // Detailed error logging
     console.error("Workers AI Error Details:", {
-      name: error instanceof Error ? error.name : "UnknownError",
-      message: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? error.stack : undefined,
+      name:
+        error instanceof Error
+          ? error.name
+          : "UnknownError",
+
+      message:
+        error instanceof Error
+          ? error.message
+          : String(error),
+
+      stack:
+        error instanceof Error
+          ? error.stack
+          : undefined,
     });
 
     return Response.json(
@@ -139,7 +158,12 @@ async function handleChatRequest(
             ? error.message
             : String(error),
       },
-      { status: 500 },
+      {
+        status: 500,
+        headers: {
+          "Content-Type": "application/json",
+        },
+      },
     );
   }
 }
