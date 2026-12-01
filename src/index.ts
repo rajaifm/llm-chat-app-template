@@ -57,56 +57,25 @@ async function handleChatRequest(
 	env: Env,
 ): Promise<Response> {
 	try {
-		// Parse JSON request body
-		const { messages = [] } = (await request.json()) as {
-			messages: ChatMessage[];
-		};
-
-		// Add system prompt if not present
-		if (!messages.some((msg) => msg.role === "system")) {
-			messages.unshift({ role: "system", content: SYSTEM_PROMPT });
-		}
-
-		const inputs = {
-			messages,
-			max_tokens: 1024,
-			stream: true,
-		} satisfies AiTextGenerationInput & { stream: true };
-
-		const stream = await env.AI.run<typeof MODEL_ID>(MODEL_ID, inputs, {
-			// Uncomment to use AI Gateway
-			// gateway: {
-			//   id: "YOUR_GATEWAY_ID", // Replace with your AI Gateway ID
-			//   skipCache: false,      // Set to true to bypass cache
-			//   cacheTtl: 3600,        // Cache time-to-live in seconds
-			// },
-		});
-
-		return new Response(stream, {
-			headers: {
-				"content-type": "text/event-stream; charset=utf-8",
-				"cache-control": "no-cache",
-				connection: "keep-alive",
-			},
-		});
-	} catch (error) {
-  console.error("Workers AI Error Details:", {
-    name: error?.name,
-    message: error?.message,
-    cause: error?.cause,
-    stack: error?.stack
-  });
-
-  return new Response(
-    JSON.stringify({
-      error: "Error processing chat request",
-      details: error?.message || "Unknown AI error"
-    }),
+  const response = await env.AI.run(
+    model,
     {
-      status: 500,
-      headers: {
-        "Content-Type": "application/json"
-      }
+      messages: messages
     }
+  );
+
+  return Response.json(response);
+
+} catch (error) {
+  console.error("AI Error:", error);
+
+  return Response.json(
+    {
+      error: "Error processing chat request",
+      details: error instanceof Error
+        ? error.message
+        : String(error)
+    },
+    { status: 500 }
   );
 }
