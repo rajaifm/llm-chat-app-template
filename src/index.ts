@@ -90,13 +90,23 @@ async function handleChatRequest(
 			},
 		});
 	} catch (error) {
-		console.error("Error processing chat request:", error);
-		return new Response(
-			JSON.stringify({ error: "Failed to process request" }),
-			{
-				status: 500,
-				headers: { "content-type": "application/json" },
-			},
-		);
-	}
+  console.error("Workers AI Error Details:", {
+    name: error?.name,
+    message: error?.message,
+    cause: error?.cause,
+    stack: error?.stack
+  });
+
+  return new Response(
+    JSON.stringify({
+      error: "Error processing chat request",
+      details: error?.message || "Unknown AI error"
+    }),
+    {
+      status: 500,
+      headers: {
+        "Content-Type": "application/json"
+      }
+    }
+  );
 }
